@@ -151,20 +151,21 @@
 
       var acts = qa('[data-scan-act]').map(function (b) { return b.getAttribute('data-scan-act'); });
       E2E.ok(acts.indexOf('lend') !== -1, '卡上应有「借用」');
-      E2E.ok(acts.indexOf('consume') !== -1,
-        '卡上应有「领用」—— 原来只在操作台里，合并后必须在这张卡上就有，实际：' + acts.join('、'));
+      // 第三十四轮按需求去掉「领用」（领走就用掉、不还）：结果卡上也不该再有
+      E2E.ok(acts.indexOf('consume') === -1, '卡上不该再有「领用」，实际：' + acts.join('、'));
       E2E.ok(acts.indexOf('sendRepair') !== -1, '卡上应有「送修」');
       E2E.ok(q('[data-print-item="' + item.code + '"]'),
         '卡上应能直接打印标签（现场贴标签是最常做的事之一）');
       E2E.ok(q('[data-goto-item="' + item.code + '"]'), '仍要保留去完整详情的入口');
 
-      // 点「领用」应直接弹出登记表单 —— 提交路径由后面「登记借用」那条用例覆盖，
-      // 这里**填了不提交**：领用会真的减库存，动了会影响后面几条用例的预期数字。
-      E2E.click(q('[data-scan-act="consume"]'));
+      // 点「借用」应直接弹出登记表单 —— 提交路径由后面那条用例覆盖，
+      // 这里**填了不提交**，避免动了后面几条用例的预期数字。
+      E2E.click(q('[data-scan-act="lend"]'));
       var mask = await waitModal();
-      await E2E.waitUntil('领用弹窗就绪', function () { return mask.querySelector('[name="taker"]'); });
+      await E2E.waitUntil('借出弹窗就绪', function () { return mask.querySelector('[name="borrower"]'); });
       E2E.ok(!!mask.querySelector('[name="qty"]') && !!mask.querySelector('[name="operator"]'),
-        '领用要能填数量和操作人');
+        '借出要能填数量和操作人');
+      E2E.ok(mask.querySelector('[name="borrowTroop"]'), '借出要能选借用兵种（第三十四轮新增）');
       E2E.clickSelector('.modal-close', mask);
       await waitModalGone();
       var stillThere = await DB.get('items', item.code);

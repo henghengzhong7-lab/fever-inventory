@@ -101,6 +101,91 @@ module.exports.register = function (H, DB, Rules, Ops) {
     assertEqual(ledger[0].overdue, false);
   });
 
+  // 第三十四轮：借出时要能选「借用兵种」（含「其他」），并把它记进流水
+  test('借出可以记录借用兵种，不填就留空', async () => {
+    await fresh();
+    await addItem({ code: 'MC-0001' });
+    await Ops.lend({ code: 'MC-0001', qty: 2, operator: '张三', borrower: '李四', dueDate: '2026-09-30', borrowTroop: '步兵' });
+    await Ops.lend({ code: 'MC-0001', qty: 1, operator: '张三', borrower: '王五', dueDate: '2026-09-30', borrowTroop: '其他' });
+    await Ops.lend({ code: 'MC-0001', qty: 1, operator: '张三', borrower: '赵六', dueDate: '2026-09-30' });
+    const txns = (await DB.getAll('transactions')).filter((t) => t.type === 'lend');
+    assertEqual(txns.length, 3);
+    assertEqual(txns[0].borrowTroop, '步兵', '应记下借用兵种');
+    assertEqual(txns[1].borrowTroop, '其他', '「其他」也要原样存下');
+    assertEqual(txns[2].borrowTroop, null, '没填就是 null，不要编一个默认值');
+  });
+
+  // 第三十四轮：流水只保留最近 300 条，但「还没归还的借出」永久保留
+  test('流水超过 300 条时自动删最老的，未归还的借出必须保留', async () => {
+    await fresh();
+    await addItem({ code: 'MC-0001' });
+
+    // 一条很早的借出，并把物品标成"还在借 1 件"（模拟历史遗留的未归还记录）
+    await DB.runTx(['items', 'transactions'], 'readwrite', async (T) => {
+      const it = await T.get('items', 'MC-0001');
+      await T.put('items', Object.assign({}, it, { inStockQty: 9, lentQty: 1 }));
+      await T.add('transactions', {
+        itemCode: 'MC-0001', type: 'lend', qty: 1, operator: '旧',
+        borrower: '老张', dueDate: '2025-01-01', createdAt: '2025-01-01T00:00:00.000Z'
+      });
+    });
+    const oldLend = (await DB.getAll('transactions')).filter((t) => t.type === 'lend')[0];
+    assert(oldLend && oldLend.id !== undefined, '应有一条历史借出记录');
+
+    // 再堆 305 条更新的流水，总数到 306
+    await DB.runTx('transactions', 'readwrite', async (T) => {
+      for (let i = 0; i < 305; i += 1) {
+        await T.add('transactions', {
+          itemCode: 'MC-0001', type: 'inbound', qty: 1, operator: '旧',
+          createdAt: new Date(Date.UTC(2025, 5, 1, 0, 0, i)).toISOString()
+        });
+      }
+    });
+    assertEqual((await DB.getAll('transactions')).length, 306, '先确认堆到了 306 条');
+
+    // 触发一次写入（借出 1 件）→ 应自动修剪到 300
+    await Ops.lend({ code: 'MC-0001', qty: 1, operator: '张三', borrower: '李四', dueDate: '2026-12-31' });
+    const rows = await DB.getAll('transactions');
+    assertEqual(rows.length, 300, '应修剪到 300 条，实际 ' + rows.length);
+    assert(rows.some((t) => t.id === oldLend.id), '未归还的那条借出必须保留（否则还不回来）');
+  });
+
+  // 第三十四轮迁移：历史「已领用」一律按「借出」算，且要能归还
+  test('迁移：已领用并入借出、补可归还的流水、且幂等', async () => {
+    await fresh();
+    await DB.runTx('items', 'readwrite', async (T) => {
+      await T.add('items', {
+        code: 'MC-0001', name: '旧领用件', categoryId: 'mechanical', identityMode: 'shared',
+        totalQty: 10, inStockQty: 7, lentQty: 0, repairQty: 0, usedUpQty: 3,
+        status: 'in_stock', createdAt: DB.nowIso(), updatedAt: DB.nowIso()
+      });
+    });
+
+    const r = await Ops.migrateUsedUpToLent();
+    assertEqual(r.moved, 3, '应迁移 3 件，实际 ' + r.moved);
+
+    const it = await DB.get('items', 'MC-0001');
+    assertEqual(it.lentQty, 3, '借出应为 3');
+    assertEqual(it.usedUpQty, 0, '已领用应清零');
+    assertEqual(it.inStockQty, 7, '在库不变');
+    assertEqual(it.totalQty, 10, '总数不变');
+    const ck = Rules.checkInvariant(it);
+    assert(ck.ok, '迁移后件数仍要自洽：' + ck.message);
+
+    const ledger = await Ops.lendLedger(new Date());
+    assert(ledger.some((x) => x.itemCode === 'MC-0001' && x.qty === 3),
+      '借用台账里应能看到这笔历史借出（否则没地方归还）');
+
+    await Ops.giveBack({ code: 'MC-0001', qty: 3, operator: '张三', purpose: '归还' });
+    const after = await DB.get('items', 'MC-0001');
+    assertEqual(after.inStockQty, 10, '归还后应回到 10');
+    assertEqual(after.lentQty, 0, '归还后不再有借出');
+
+    const r2 = await Ops.migrateUsedUpToLent();
+    assert(r2.skipped === true, '第二次启动应跳过（幂等）');
+    assertEqual((await DB.get('items', 'MC-0001')).inStockQty, 10, '幂等：不应再改动');
+  });
+
   test('借出超过在库数量会被拒绝且不留痕', async () => {
     await fresh();
     await addItem({ code: 'MC-0001', totalQty: 2, inStockQty: 2 });

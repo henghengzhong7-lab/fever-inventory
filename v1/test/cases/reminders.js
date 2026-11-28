@@ -18,19 +18,11 @@ module.exports.register = function (H, DB, Rules) {
 
   function kinds(list) { return list.map((r) => r.kind).sort(); }
 
-  test('件数低于安全库存时提示补货', async () => {
+  // 第三十四轮按需求删掉了「安全库存」功能：即使老数据里还留着 safetyStock，
+  // 也不该再产生 low_stock 提醒。这里留一条守卫，防止将来有人把逻辑加回来。
+  test('安全库存功能已移除：件数低于旧的 safetyStock 也不再提示补货', async () => {
     const list = Rules.remindersFor({ inStockQty: 2, safetyStock: 5, extra: {} }, vision, today);
-    assert(kinds(list).includes('low_stock'), '应出现低库存提醒');
-  });
-
-  test('件数不低于安全库存时不提示', async () => {
-    const list = Rules.remindersFor({ inStockQty: 5, safetyStock: 5, extra: {} }, vision, today);
-    assert(!kinds(list).includes('low_stock'), '刚好等于安全库存不应提示');
-  });
-
-  test('没设安全库存时不提示补货', async () => {
-    const list = Rules.remindersFor({ inStockQty: 0, safetyStock: null, extra: {} }, vision, today);
-    assert(!kinds(list).includes('low_stock'), '未设置安全库存不应提示');
+    assert(!kinds(list).includes('low_stock'), '不应再出现低库存提醒');
   });
 
   test('视觉类超过标定周期提示需重新标定', async () => {

@@ -135,19 +135,17 @@
       E2E.ok(snapshots.hardware.indexOf('电池健康') === -1, '硬件不该出现电控的电池健康');
     });
 
-    await E2E.record('机械页：标准件库存对照表标出低库存', async function () {
+    await E2E.record('机械页：标准件库存只列在库数（第三十四轮删掉安全库存）', async function () {
       await gotoCategory('mechanical', '标准件库存');
       var rows = rowsOf('#mod-mech-stock');
       E2E.ok(rows.length === 2, '应有 2 种标准件（单独建身份的底盘主梁不算），实际 ' + rows.length);
 
       var m4 = rows.filter(function (r) { return r.textContent.indexOf('M4螺丝') !== -1; })[0];
       E2E.ok(m4, '应有 M4螺丝');
-      E2E.ok(m4.textContent.indexOf('需补货') !== -1, '在库 20 低于安全库存 30，M4螺丝应判为需补货');
-      E2E.ok(m4.className.indexOf('row-low-stock') !== -1, '低库存行应有醒目样式');
+      E2E.ok(m4.textContent.indexOf('安全库存') === -1, '表里不该再有「安全库存」列');
+      E2E.ok(m4.textContent.indexOf('需补货') === -1, '不该再判「需补货」');
       E2E.ok(m4.querySelector('[data-goto-item="MC-0001"]'), '标准件表里的编码应能跳到详情');
-
-      var alu = rows.filter(function (r) { return r.textContent.indexOf('铝型材') !== -1; })[0];
-      E2E.ok(alu && alu.textContent.indexOf('充足') !== -1, '铝型材在库 50 高于安全库存 10，应显示充足');
+      E2E.ok(m4.textContent.indexOf('20') !== -1, '应显示在库数 20');
     });
 
     await E2E.record('机械页：装配位置索引把同位置的件归在一起', async function () {
@@ -260,23 +258,22 @@
       E2E.ok(text('#mod-hw-cal-note').indexOf('2 把已到期') !== -1, '应汇总到期把数');
     });
 
-    await E2E.record('硬件页：耗材余量对照安全库存', async function () {
+    await E2E.record('硬件页：耗材余量只列在库数（第三十四轮删掉安全库存）', async function () {
       await gotoCategory('hardware', '耗材余量');
       var rows = rowsOf('#mod-hw-level');
       E2E.ok(rows.length === 1, '只有扎带不是工具，实际 ' + rows.length);
       var t = rows[0].textContent.replace(/\s+/g, ' ');
       E2E.ok(t.indexOf('扎带') !== -1, '应列出扎带，实际：' + t);
-      E2E.ok(t.indexOf('需补货') !== -1, '余量 20 低于安全库存 100，应标需补货');
-      E2E.ok(rows[0].className.indexOf('row-low-stock') !== -1, '需补货行应有醒目样式');
+      E2E.ok(t.indexOf('安全库存') === -1, '不该再有「安全库存」列');
+      E2E.ok(t.indexOf('需补货') === -1, '不该再标「需补货」');
+      E2E.ok(t.indexOf('有货') !== -1, '有余量的应标「有货」');
     });
 
-    await E2E.record('硬件页：低库存报警条列出需要补的东西', async function () {
-      await gotoCategory('hardware', '低库存报警');
-      var bar = text('#mod-hw-alert');
-      E2E.ok(bar.indexOf('扎带') !== -1, '应点名需要补的扎带');
-      E2E.ok(bar.indexOf('100') !== -1, '应写出安全库存数字');
-      E2E.ok(bar.indexOf('需要补货') !== -1, '应说明需要补货');
-      E2E.ok(document.querySelector('#mod-hw-alert [data-goto-item]'), '报警条里的编码应能跳到详情');
+    // 第三十四轮删掉安全库存后，「低库存报警」整个面板已移除 —— 这里守住"确实不在了"
+    await E2E.record('硬件页：不再有「低库存报警」面板', async function () {
+      await gotoCategory('hardware', '耗材余量');
+      E2E.ok(!document.querySelector('#mod-hw-alert'), '不该再有低库存报警面板');
+      E2E.ok(text('#view-root').indexOf('低库存报警') === -1, '页面上不该再出现「低库存报警」字样');
     });
 
     /* ---------------- 通用：专属字段与跳转 ---------------- */
@@ -321,8 +318,8 @@
     });
 
     await E2E.record('工作区里点编码能跳到该物品详情', async function () {
-      await gotoCategory('hardware', '低库存报警');
-      var link = document.querySelector('#mod-hw-alert [data-goto-item]');
+      await gotoCategory('hardware', '耗材余量');
+      var link = document.querySelector('#mod-hw-level [data-goto-item]');
       var code = link.getAttribute('data-goto-item');
       E2E.click(link);
       await E2E.waitUntil('跳到物品详情', function () {

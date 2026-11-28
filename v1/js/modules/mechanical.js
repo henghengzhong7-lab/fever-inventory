@@ -12,10 +12,10 @@
   function extra(item) { return item.extra || {}; }
   function num(v) { var n = Number(v); return isNaN(n) ? 0 : n; }
 
-  /** 首页卡片上额外展示的指标：低库存件数 */
+  /** 首页卡片上额外展示的指标：在库件数（第三十四轮删掉安全库存后不再有"低库存待补"） */
   function cardMetrics(summary) {
     return [
-      { label: '低库存待补', value: summary.lowStock, alert: summary.lowStock > 0 }
+      { label: '在库件数', value: summary.inStockQty, alert: false }
     ];
   }
 
@@ -30,7 +30,6 @@
         '<select class="select" name="f-stockType" data-filter="mechanical">' +
           '<option value="">全部</option>' +
           '<option value="standard">只看标准件（同款共用）</option>' +
-          '<option value="low">只看低库存</option>' +
         '</select></div>';
   }
 
@@ -41,11 +40,6 @@
     if (s['f-vehicle'] && String(e.vehicle || '').indexOf(s['f-vehicle']) === -1) return false;
     if (s['f-assemblePos'] && String(e.assemblePos || '').indexOf(s['f-assemblePos']) === -1) return false;
     if (s['f-stockType'] === 'standard' && item.identityMode !== 'shared') return false;
-    if (s['f-stockType'] === 'low') {
-      var safety = item.safetyStock;
-      if (safety === null || safety === undefined || safety === '') return false;
-      if (num(item.inStockQty) >= num(safety)) return false;
-    }
     return true;
   }
 
@@ -81,11 +75,8 @@
 
     var stockLine;
     if (item.identityMode === 'shared') {
-      var safety = (item.safetyStock === null || item.safetyStock === undefined || item.safetyStock === '')
-        ? '未设置' : num(item.safetyStock);
-      var low = (item.safetyStock !== null && item.safetyStock !== undefined && item.safetyStock !== '' && num(item.inStockQty) < num(item.safetyStock));
-      stockLine = '<div class="alert-item ' + (low ? 'warn' : 'info') + '" style="margin-top:10px">' +
-        '标准件库存：在库 ' + num(item.inStockQty) + ' 个，安全库存 ' + UI.esc(safety) + (low ? ' —— 需要补货' : '') +
+      stockLine = '<div class="alert-item info" style="margin-top:10px">' +
+        '标准件库存：在库 ' + num(item.inStockQty) + ' 个' +
         '</div>';
     } else {
       var rem = global.FEVER.Rules.remindersFor(item, category, new Date());
@@ -97,8 +88,7 @@
 
   /** 本类摘要一句话 */
   function summaryLine(summary) {
-    return '共 ' + summary.itemKinds + ' 种，在库 ' + summary.inStockQty + ' 个' +
-      (summary.lowStock ? '，' + summary.lowStock + ' 种低于安全库存' : '');
+    return '共 ' + summary.itemKinds + ' 种，在库 ' + summary.inStockQty + ' 个';
   }
 
   /**
@@ -109,13 +99,9 @@
     return (items || []).filter(function (i) {
       return i.identityMode === 'shared';
     }).map(function (i) {
-      var raw = i.safetyStock;
-      var safety = (raw === null || raw === undefined || raw === '') ? null : num(raw);
-      var inStock = num(i.inStockQty);
       return {
         code: i.code, name: i.name, spec: i.spec,
-        inStock: inStock, safety: safety,
-        low: safety !== null && inStock < safety
+        inStock: num(i.inStockQty)
       };
     });
   }
@@ -139,13 +125,12 @@
     var UI = global.FEVER.UI;
     var items = summary.items || [];
     var std = standardStock(items);
-    var lowCount = std.filter(function (r) { return r.low; }).length;
     var index = positionIndex(items);
 
     var html = '<div class="panel"><div class="panel-head">' +
       '<h3 class="panel-title">标准件库存</h3>' +
       '<span class="page-sub" id="mod-mech-stock-note">' +
-        (std.length ? (lowCount ? lowCount + ' 种低于安全库存，需要补货' : '都在安全库存以上') : '本类还没有同款共用的标准件') +
+        (std.length ? '共 ' + std.length + ' 种' : '本类还没有同款共用的标准件') +
       '</span></div>' +
       '<div class="panel-body tight" id="mod-mech-stock">' +
       (std.length ? UI.table([
@@ -154,13 +139,11 @@
         { label: '名称 / 规格', render: function (r) {
             return UI.esc(r.name) + (r.spec ? '<div class="hint">' + UI.esc(r.spec) + '</div>' : ''); } },
         { label: '在库', num: true, render: function (r) { return UI.esc(r.inStock); } },
-        { label: '安全库存', num: true, render: function (r) {
-            return UI.esc(r.safety === null ? '未设置' : r.safety); } },
         { label: '状态', render: function (r) {
-            return r.low
-              ? '<span class="badge-pill pill-warn">需补货</span>'
-              : '<span class="badge-pill pill-in_stock">充足</span>'; } }
-      ], std, { rowClass: function (r) { return r.low ? 'row-low-stock' : ''; } })
+            return r.inStock > 0
+              ? '<span class="badge-pill pill-in_stock">有货</span>'
+              : '<span class="badge-pill pill-danger">已用完</span>'; } }
+      ], std, { rowClass: function (r) { return r.inStock <= 0 ? 'row-low-stock' : ''; } })
         : '<div class="empty">本类还没有同款共用的标准件</div>') +
       '</div></div>';
 

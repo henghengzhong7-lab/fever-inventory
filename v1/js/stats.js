@@ -57,10 +57,6 @@
           itemKinds: items.length,
           lentKinds: items.filter(function (i) { return num(i.lentQty) > 0; }).length,
           repairKinds: items.filter(function (i) { return num(i.repairQty) > 0; }).length,
-          lowStock: items.filter(function (i) {
-            return i.safetyStock !== null && i.safetyStock !== undefined && i.safetyStock !== '' &&
-              num(i.inStockQty) < num(i.safetyStock);
-          }).length,
           pendingPurchases: pending.length,
           reminders: reminders
         };
@@ -216,11 +212,11 @@
     var catName = {};
     (categories || []).forEach(function (c) { catName[c.id] = c.name; });
     return toCsv(
-      ['编码', '名称', '规格', '大类', '存放位置', '总件数', '在库', '借出', '待修', '已领用', '状态', '安全库存', '身份模式'],
+      ['编码', '名称', '规格', '大类', '存放位置', '总件数', '在库', '借出', '待修', '已领用', '状态', '身份模式'],
       items.map(function (i) {
         return [i.code, i.name, i.spec, catName[i.categoryId] || i.categoryId, i.location,
           num(i.totalQty), num(i.inStockQty), num(i.lentQty), num(i.repairQty), num(i.usedUpQty),
-          Rules.STATUS_NAMES[i.status] || i.status, i.safetyStock === null || i.safetyStock === undefined ? '' : i.safetyStock,
+          Rules.STATUS_NAMES[i.status] || i.status,
           i.identityMode === 'single' ? '单独建身份' : '同款共用'];
       })
     );

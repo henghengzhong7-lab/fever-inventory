@@ -85,6 +85,132 @@
     return Rules.parseOptionalDate(value).value;
   }
 
+  /**
+   * 出入库流水最多保留多少条（第三十四轮，按需求定 300）。
+   * ⚠️ 上限不是硬性的：**还没归还的借出记录永远保留** —— 删了它，
+   * 东西借出去就再也还不回来了（物品上的 lentQty 还在，台账却查不到是谁借的）。
+   */
+  var TRANSACTION_MAX = 300;
+
+  /**
+   * 流水自动修剪：超过上限时从**最老**的开始删。
+   *
+   * 保护规则（重要）：**还没归还的借出记录不删** —— 删了它，东西借出去就再也还不回来了
+   * （物品上的 lentQty 还在，台账却查不到是谁借的）。
+   *
+   * 怎么判断"还没归还"：对每件物品，把它的借出记录**从最新往前累加件数**，
+   * 累到物品上的 `lentQty` 为止 —— 这几条就是"可能对应未归还"的记录，必须留；
+   * 更老的借出记录（对应已经还回去的）可以照常删。
+   * ⚠️ 不用"该物品还在借就全部保留"那种粗办法：某物品借过 10 次只 1 次没还时，
+   * 那样会把 10 条都留着，长期缓慢累积。精确配对只留真正需要的那几条。
+   */
+  function trimTransactions(T) {
+    return T.getAll('transactions').then(function (rows) {
+      if (rows.length <= TRANSACTION_MAX) return null;
+      return T.getAll('items').then(function (items) {
+        var lentByCode = {};
+        (items || []).forEach(function (it) { lentByCode[it.code] = n(it.lentQty); });
+
+        var sorted = rows.slice().sort(function (a, b) {
+          return String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
+            (n(a.id) - n(b.id));
+        });
+
+        // 每件物品「必须保留」的借出记录：从最新往前累加，够 lentQty 就停
+        var keep = {};
+        var lendsByCode = {};
+        sorted.forEach(function (t) {
+          if (t.type !== 'lend') return;
+          (lendsByCode[t.itemCode] = lendsByCode[t.itemCode] || []).push(t);
+        });
+        Object.keys(lendsByCode).forEach(function (code) {
+          var need = n(lentByCode[code]);
+          if (!need) return;
+          var list = lendsByCode[code];
+          var acc = 0;
+          for (var k = list.length - 1; k >= 0 && acc < need; k -= 1) {
+            keep[list[k].id] = true;
+            acc += n(list[k].qty);
+          }
+        });
+
+        var needDrop = sorted.length - TRANSACTION_MAX;
+        var dropped = 0;
+        for (var i = 0; i < sorted.length && dropped < needDrop; i += 1) {
+          var t = sorted[i];
+          if (keep[t.id]) continue;          // 未归还的借出：不能删
+          T.remove('transactions', t.id);
+          dropped += 1;
+        }
+        return null;
+      });
+    });
+  }
+
+  /**
+   * 第三十四轮迁移：把历史上「已领用」的件数一律改成「借出」。
+   *
+   * 为什么：按新规则，队里领走的东西都按"借出"算、以后要能归还。
+   * 老数据里 `usedUpQty` 表示"领走就用掉、不还"，迁移后置 0、并入 `lentQty`，
+   * **并补一条 `lend` 流水** —— 否则借用台账里看不到这笔在借，详情页也就无从归还
+   * （台账是从流水算的，物品上只有数字）。
+   *
+   * 幂等：迁移完在 settings 写 `migratedUsedUpToLent`，之后直接跳过，重复启动不会叠加。
+   *
+   * ⚠️ 不改历史流水本身（过去的 consume 记录如实保留），只调物品上的件数并补一条转入记录。
+   */
+  var MIGRATE_USEDUP_KEY = 'migratedUsedUpToLent';
+
+  function migrateUsedUpToLent() {
+    return DB.getSetting(MIGRATE_USEDUP_KEY, null).then(function (done) {
+      if (done) return { ok: true, skipped: true, moved: 0, items: 0 };
+
+      return DB.getAll('items').then(function (items) {
+        var targets = (items || []).filter(function (it) { return n(it.usedUpQty) > 0; });
+        if (!targets.length) {
+          return DB.setSetting(MIGRATE_USEDUP_KEY, DB.nowIso()).then(function () {
+            return { ok: true, skipped: false, moved: 0, items: 0 };
+          });
+        }
+
+        var moved = 0;
+        return DB.runTx(['items', 'transactions'], 'readwrite', function (T) {
+          return targets.reduce(function (chain, it) {
+            return chain.then(function () {
+              return T.get('items', it.code).then(function (cur) {
+                if (!cur || n(cur.usedUpQty) <= 0) return null;
+                var qty = n(cur.usedUpQty);
+                var next = Object.assign({}, cur, {
+                  lentQty: n(cur.lentQty) + qty,
+                  usedUpQty: 0,
+                  status: n(cur.inStockQty) > 0 ? 'in_stock' : 'lent_out',
+                  updatedAt: DB.nowIso()
+                });
+                // 存量校验：迁移不得破坏"在库+借出+待修+已领用=总数"
+                var ck = Rules.checkInvariant(next);
+                if (!ck.ok) return null;
+                return T.put('items', next).then(function () {
+                  moved += qty;
+                  return T.add('transactions', {
+                    itemCode: cur.code, type: 'lend', qty: qty,
+                    operator: '系统迁移', borrower: '历史领用（未登记借用人）',
+                    dueDate: null, purpose: '由历史「已领用」转入，按借出处理',
+                    fromStatus: cur.status || null, toStatus: next.status,
+                    snapshotInStock: n(cur.inStockQty), createdAt: DB.nowIso()
+                  });
+                }).then(function () { return null; });
+              });
+            });
+          }, Promise.resolve());
+        }).then(function () {
+          return DB.setSetting(MIGRATE_USEDUP_KEY, DB.nowIso()).then(function () {
+            return { ok: true, skipped: false, moved: moved, items: targets.length };
+          });
+        });
+      });
+    });
+  }
+
   /** 把一次变更写成流水（在已有事务里调用） */
   function writeTxn(T, record) {
     return T.add('transactions', {
@@ -93,6 +219,8 @@
       qty: record.qty,
       operator: record.operator,
       borrower: record.borrower || null,
+      // 第三十四轮：借出时记录"借用兵种"（可填「其他」），便于按兵种看待借记录
+      borrowTroop: record.borrowTroop || null,
       dueDate: record.dueDate || null,
       purpose: record.purpose || null,
       fromStatus: record.fromStatus || null,
@@ -101,6 +229,9 @@
       purchaseRequestId: record.purchaseRequestId || null,
       invoiceId: record.invoiceId || null,
       createdAt: DB.nowIso()
+    }).then(function (key) {
+      // 第三十四轮：写一条就顺手修剪一次（超 300 条时删最老的，未归还借出除外）
+      return trimTransactions(T).then(function () { return key; });
     });
   }
 
@@ -222,17 +353,6 @@
 
   /* ================= 身份方式后期更改（第十五轮） ================= */
 
-  /** 一组身份里安全库存取"最严格"的那个：谁设过就用谁设的，都没设就是没设 */
-  function strictestSafety(rows) {
-    var seen = [];
-    rows.forEach(function (r) {
-      var v = r.safetyStock;
-      if (v === null || v === undefined || v === '') return;
-      seen.push(n(v));
-    });
-    return seen.length ? Math.max.apply(null, seen) : null;
-  }
-
   /**
    * 把「同款共用」拆成一件一个身份。
    * 原编码保留 1 件（已经贴出去的那些标签**全部继续有效**），另发 N−1 个新编码。
@@ -265,8 +385,7 @@
       if (!category) fail('找不到大类：' + item.categoryId);
       return Rules.nextCodes(category, qty - 1).then(function (newCodes) {
         return DB.runTx(ALL_STORES, 'readwrite', function (T) {
-          // 原编码留下 1 件；安全库存清掉 —— 它是"同款共用"才有的概念，
-          // 一件一个身份时每件自己就是 1，算不出"低于某个数要补货"
+          // 原编码留下 1 件（第三十四轮删掉安全库存后，这里不再需要清理它）
           var head = Object.assign({}, item, {
             identityMode: 'single',
             totalQty: 1, inStockQty: 1, lentQty: 0, repairQty: 0, usedUpQty: 0,
@@ -338,7 +457,6 @@
         identityMode: 'shared',
         totalQty: total, inStockQty: inStock, lentQty: 0, repairQty: 0, usedUpQty: usedUp,
         status: inStock > 0 ? 'in_stock' : 'used_up',
-        safetyStock: strictestSafety(rows),
         updatedAt: created
       });
       var check = Rules.checkInvariant(merged);
@@ -504,7 +622,8 @@
       }).then(function (res) {
         return writeTxn(T, {
           itemCode: code, type: 'lend', qty: qty, operator: operator,
-          borrower: borrower, dueDate: dueDate, purpose: input.purpose || '',
+          borrower: borrower, borrowTroop: input.borrowTroop || null,
+          dueDate: dueDate, purpose: input.purpose || '',
           fromStatus: res.fromStatus, toStatus: res.toStatus, snapshotInStock: res.after.inStockQty
         }).then(function () { return { ok: true, item: res.after }; });
       });
@@ -809,6 +928,7 @@
                 itemCode: t.itemCode,
                 qty: n(t.qty),
                 borrower: t.borrower || '',
+                borrowTroop: t.borrowTroop || '',
                 dueDate: t.dueDate || '',
                 purpose: t.purpose || '',
                 operator: t.operator || '',
@@ -1237,7 +1357,9 @@
     // 标签打印记录（第十九轮）
     markPrinted: guard(markPrinted),
     printedBeforeCount: printedBeforeCount,
-    lendLedger: lendLedger
+    lendLedger: lendLedger,
+    /** 第三十四轮一次性迁移：历史「已领用」并入「借出」（幂等，启动时调用） */
+    migrateUsedUpToLent: migrateUsedUpToLent,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

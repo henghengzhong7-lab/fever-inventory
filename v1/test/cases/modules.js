@@ -38,7 +38,7 @@ module.exports.register = function (H, DB, Rules) {
 
   /* ---------- 机械：标准件库存 + 装配位置索引 ---------- */
 
-  test('机械：标准件库存只收同款共用件，并标出低库存', async () => {
+  test('机械：标准件库存只收同款共用件，只返回在库数（第三十四轮删掉安全库存）', async () => {
     const items = [
       { code: 'MC-0001', name: 'M4螺丝', identityMode: 'shared', inStockQty: 20, safetyStock: 30 },
       { code: 'MC-0002', name: '铝型材', identityMode: 'shared', inStockQty: 50, safetyStock: 10 },
@@ -47,16 +47,9 @@ module.exports.register = function (H, DB, Rules) {
     const rows = mods.mechanical.standardStock(items);
     assertEqual(rows.length, 2, '单独建身份的不该进标准件表');
     const m4 = rows.find((r) => r.code === 'MC-0001');
-    assertEqual(m4.low, true, '在库 20 低于安全库存 30，应标低库存');
-    assertEqual(rows.find((r) => r.code === 'MC-0002').low, false, '在库 50 高于 10，不该标低库存');
-  });
-
-  test('机械：没设安全库存的标准件不算低库存', async () => {
-    const rows = mods.mechanical.standardStock([
-      { code: 'MC-0001', name: '垫片', identityMode: 'shared', inStockQty: 0, safetyStock: null }
-    ]);
-    assertEqual(rows[0].safety, null);
-    assertEqual(rows[0].low, false, '没设安全库存不应报低库存');
+    assertEqual(m4.inStock, 20, '要能拿到在库数');
+    assertEqual(m4.low, undefined, '不再有 low 字段（安全库存功能已移除）');
+    assertEqual(m4.safety, undefined, '不再有 safety 字段');
   });
 
   test('机械：装配位置索引按位置归堆并跳过没填位置的', async () => {
@@ -142,7 +135,7 @@ module.exports.register = function (H, DB, Rules) {
     assertEqual(rows[0].age, null);
   });
 
-  test('硬件：耗材余量表把用完的和需补货的分开', async () => {
+  test('硬件：耗材余量表把用完的和有货的分开（第三十四轮删掉安全库存）', async () => {
     const rows = mods.hardware.consumableLevels([
       { code: 'HW-0001', name: '扎带', inStockQty: 0, safetyStock: 50 },
       { code: 'HW-0002', name: '热缩管', inStockQty: 20, safetyStock: 100 },
@@ -152,17 +145,9 @@ module.exports.register = function (H, DB, Rules) {
     assertEqual(rows.length, 3, '工具不该进耗材余量表');
     const tie = rows.find((r) => r.code === 'HW-0001');
     assertEqual(tie.out, true, '没有余量应标已用完');
-    assertEqual(tie.low, true);
-    assertEqual(rows.find((r) => r.code === 'HW-0003').low, false);
-  });
-
-  test('硬件：耗材没设安全库存时不算需补货', async () => {
-    const rows = mods.hardware.consumableLevels([
-      { code: 'HW-0001', name: '自攻钉', inStockQty: 0, safetyStock: null }
-    ]);
-    assertEqual(rows[0].safety, null);
-    assertEqual(rows[0].low, false, '没设安全库存不应报需补货');
-    assertEqual(rows[0].out, true, '但确实没余量了');
+    assertEqual(tie.low, undefined, '不再有 low 字段（安全库存功能已移除）');
+    assertEqual(rows.find((r) => r.code === 'HW-0003').inStock, 500);
+    assertEqual(rows[0].code, 'HW-0001', '按在库数升序排，用完的排最前');
   });
 
   /* ---------- 四类的工作区 HTML 各不同 ---------- */

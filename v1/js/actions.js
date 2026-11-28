@@ -189,7 +189,8 @@
           var actions = [];
           if (num(item.inStockQty) > 0) {
             actions.push({ key: 'lend', label: '借出', desc: '借出去，以后要还' });
-            actions.push({ key: 'consume', label: '领用', desc: '领走就用掉，不还' });
+            // 第三十四轮按需求去掉「领用」入口（领走就用掉、不还）。
+            // Ops.consume 函数保留，只为兼容历史数据与既有测试。
             actions.push({ key: 'consume-repair', label: '送修', desc: '坏了，标记为损坏待修' });
           }
           if (num(item.lentQty) > 0) actions.push({ key: 'return', label: '归还', desc: '还回来了' });
@@ -328,8 +329,6 @@
               hint: '选填。记不清价格就先留空' }) +
             UI.field({ label: '购买时间', name: 'purchaseDate', type: 'date',
               hint: '选填。填了在物品详情里能看到' }) +
-            UI.field({ label: '安全库存', name: 'safetyStock', type: 'number', min: 0,
-              hint: '同款共用时低于此数会提示补货；单独建身份可不填' }) +
             '<div class="field full"><label>身份方式 <span class="req">*</span></label>' +
               '<div class="checkline"><input type="radio" name="identityMode" value="shared"' + (mode === 'shared' ? ' checked' : '') + '>' +
                 '<label>同款共用一个身份（耗材、小件，用件数记账）</label></div>' +
@@ -1145,8 +1144,7 @@
           ? '· 原编码 <b>' + UI.esc(item.code) + '</b> 保留其中 1 件，另外新发 <b>' + newCount + '</b> 个编码；<br>' +
             '· <b>已经贴出去的标签全部继续有效</b>，不用重贴；<br>'
           : '· 只有 1 件，不存在拆分，只是把身份方式改成「单独使用」；<br>') +
-        '· 库存件数一件不变（还是 ' + qty + ' 件）；<br>' +
-        '· 安全库存会被清掉 —— 那个只在同款共用时才有意义。'
+        '· 库存件数一件不变（还是 ' + qty + ' 件）。'
     }).then(function (ok) {
       if (!ok) return null;
       return Ops.changeIdentity({ code: item.code, mode: 'single' }).then(function (r) {
@@ -1352,6 +1350,9 @@
       title: '借出登记', fn: 'lend', needQty: true, needOperator: true,
       fields: [
         { label: '借用人', name: 'borrower', required: true, placeholder: '谁借走的' },
+        // 第三十四轮：借出时选「借用兵种」，可以选「其他」。
+        // 选项在 openActionDialog 里按当前数据生成，默认取物品所属兵种。
+        { label: '借用兵种', name: 'borrowTroop', type: 'select', options: [] },
         { label: '预计归还日期', name: 'dueDate', type: 'date', required: true, value: UI.todayStr() },
         { label: '用途', name: 'purpose', full: true, placeholder: '借去做什么' }
       ]
@@ -1400,11 +1401,25 @@
         })
       : '';
 
+    // 第三十四轮：借出时选「借用兵种」（全量兵种 + 「其他」），默认取物品所属兵种
+    var fields = def.fields.map(function (f) { return Object.assign({}, f); });
+    if (action === 'lend') {
+      var troops = (Rules.TROOP_OPTIONS || Rules.TROOPS || []).slice();
+      if (troops.indexOf('其他') === -1) troops.push('其他');
+      var curTroop = Rules.troopOf(item);
+      fields.forEach(function (f) {
+        if (f.name !== 'borrowTroop') return;
+        f.options = troops.map(function (t) {
+          return { value: t, label: t, selected: t === curTroop };
+        });
+      });
+    }
+
     var m = UI.openModal({
       title: def.title + '　·　' + item.code + ' ' + item.name,
       body: '<div class="form-grid">' +
           qtyField +
-          def.fields.map(function (f) { return UI.field(f); }).join('') +
+          fields.map(function (f) { return UI.field(f); }).join('') +
           (def.needOperator ? UI.field({ label: '操作人', name: 'operator', required: true, placeholder: '谁办理的这次登记' }) : '') +
         '</div>' +
         '<div id="act-preview" class="alert-item info" style="margin-top:14px"></div>',

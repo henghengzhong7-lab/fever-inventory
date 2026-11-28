@@ -990,11 +990,8 @@
   function remindersFor(item, category, today) {
     var out = [];
     var now = today || new Date();
-    var stock = num(item.inStockQty);
-    var safety = num(item.safetyStock);
-    if (item.safetyStock !== undefined && item.safetyStock !== null && item.safetyStock !== '' && stock < safety) {
-      out.push({ kind: 'low_stock', level: 'warn', text: '库存偏低（在库 ' + stock + '，安全库存 ' + safety + '）' });
-    }
+    // 第三十四轮：按需求删除了「安全库存」功能 —— 低库存提醒（low_stock）一并移除。
+    // 老数据里的 safetyStock 字段保留不动（不回填、不清空），只是不再参与任何判断。
     var rem = (category && category.reminders) || {};
     var extra = item.extra || {};
 

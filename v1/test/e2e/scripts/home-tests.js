@@ -90,7 +90,8 @@
       // 螺丝 10 + 轴承 8 = 18 件；借出 2、送修 1 之后在库 15
       E2E.ok(metrics['在库件数'] === '15', '机械在库件数应为 15，实际 ' + metrics['在库件数']);
       E2E.ok(metrics['种类'] === '2', '机械种类应为 2，实际 ' + metrics['种类']);
-      E2E.ok(metrics['低库存待补'] === '1', '机械低库存待补应为 1，实际 ' + metrics['低库存待补']);
+      // 第三十四轮删掉安全库存：机械卡片上不再有「低库存待补」这个指标
+      E2E.ok(metrics['低库存待补'] === undefined, '机械不该再有「低库存待补」指标，实际 ' + metrics['低库存待补']);
 
       var vMetrics = cardMetrics('视觉');
       E2E.ok(vMetrics['在库件数'] === '1', '视觉在库件数应为 1，实际 ' + vMetrics['在库件数']);
@@ -99,7 +100,9 @@
 
       var hMetrics = cardMetrics('硬件');
       E2E.ok(hMetrics['在借工具'] === '0', '硬件当前没有在借工具，实际 ' + hMetrics['在借工具']);
-      E2E.ok(hMetrics['耗材需补货'] === '0', '硬件没有设安全库存，不需要补货，实际 ' + hMetrics['耗材需补货']);
+      // 第三十四轮删掉安全库存：硬件卡片不再有「耗材需补货」，改为展示库存种类
+      E2E.ok(hMetrics['耗材需补货'] === undefined, '硬件不该再有「耗材需补货」指标，实际 ' + hMetrics['耗材需补货']);
+      E2E.ok(hMetrics['库存种类'] !== undefined, '硬件卡片应显示「库存种类」');
     });
 
     await E2E.record('四个专属大类页的功能文字各不相同（不是同一张表换名字）', function () {
@@ -143,7 +146,8 @@
     await E2E.record('首页显示需要注意的事项', function () {
       var body = text('#view-root');
       E2E.ok(body.indexOf('需要注意') !== -1, '首页应有「需要注意」区块');
-      E2E.ok(body.indexOf('库存偏低') !== -1, '应提示 M4螺丝库存偏低');
+      // 第三十四轮删掉安全库存：不再有「库存偏低」提醒
+      E2E.ok(body.indexOf('库存偏低') === -1, '删掉安全库存后不该再提示「库存偏低」');
       E2E.ok(body.indexOf('尚未标定') === -1, '视觉类不做标定，首页不该再提示「尚未标定」（第二十四轮）');
     });
 

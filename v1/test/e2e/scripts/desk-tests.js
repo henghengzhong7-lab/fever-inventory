@@ -219,44 +219,26 @@
       E2E.ok(badge.textContent === '1', '角标应为 1，实际 ' + badge.textContent);
     });
 
-    await E2E.record('领用：扣减库存并累计已领用，领完提示补货', async function () {
+    // 第三十四轮按需求去掉「领用」入口：操作台上不该再有这个按钮。
+    // 数据层的 Ops.consume 仍保留（兼容历史数据），这里直接用它把库存扣成后续用例期望的样子。
+    await E2E.record('操作台不再提供「领用」（第三十四轮移除，数据层仍兼容）', async function () {
       await gotoTab('desk');
       await lookup('MC-0001');
-      clickDeskAction('领用');
-      var mask = await modal();
-      await E2E.waitUntil('领用表单就绪', function () { return mask.querySelector('[name="taker"]'); });
-      fillIn(mask, 'qty', '80');
-      fillIn(mask, 'taker', '王五');
-      fillIn(mask, 'purpose', '装配用');
-      fillIn(mask, 'operator', '李四');
-      E2E.clickSelector('[data-ok]', mask);
-      await waitModalGone();
+      E2E.ok(!document.querySelector('[data-desk-act="consume"]'), '操作台不该再有「领用」按钮');
+      E2E.ok(document.querySelector('[data-desk-act="lend"]'), '「借出」应仍在');
+      var Ops = window.FEVER.Ops;
+      await Ops.consume({ code: 'MC-0001', qty: 80, taker: '王五', purpose: '装配用', operator: '李四' });
       var item = await DB.get('items', 'MC-0001');
       E2E.ok(item.inStockQty === 20, '在库应剩 20，实际 ' + item.inStockQty);
       E2E.ok(item.usedUpQty === 80, '已领用应为 80，实际 ' + item.usedUpQty);
       E2E.ok(item.totalQty === 100, '总件数不应改变');
 
-      // 低于安全库存 30，应出现补货提示
+      // 第三十四轮删掉了安全库存：不再有「库存偏低」提示
       await gotoTab('home');
-      await E2E.waitUntil('首页出现低库存提示', function () { return body().indexOf('库存偏低') !== -1; });
-      E2E.ok(body().indexOf('M4螺丝') !== -1, '应指出是哪种物品需要补货');
-    });
-
-    await E2E.record('领用超过在库会被拒绝', async function () {
+      E2E.ok(body().indexOf('库存偏低') === -1, '删掉安全库存后首页不该再提示「库存偏低」');
+      // 回到操作台，后面的用例接着在这里做（原来由被删掉的「领用超量」用例负责切回来）
       await gotoTab('desk');
       await lookup('MC-0001');
-      clickDeskAction('领用');
-      var mask = await modal();
-      await E2E.waitUntil('表单就绪', function () { return mask.querySelector('[name="qty"]'); });
-      fillIn(mask, 'qty', '999');
-      fillIn(mask, 'taker', '王五');
-      fillIn(mask, 'operator', '李四');
-      E2E.clickSelector('[data-ok]', mask);
-      await E2E.wait(300);
-      E2E.ok(text('#toast-root').indexOf('不够领用') !== -1, '应提示数量不够');
-      E2E.clickSelector('.modal-close', mask);
-      await waitModalGone();
-      E2E.ok((await DB.get('items', 'MC-0001')).inStockQty === 20, '被拒后库存不变');
     });
 
     await E2E.record('送修与修好回库：状态与数量正确', async function () {

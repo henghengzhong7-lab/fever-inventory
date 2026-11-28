@@ -793,6 +793,8 @@
               return '<span class="code-cell" data-goto-item="' + UI.esc(r.itemCode) + '">' + UI.esc(r.itemCode) + '</span>'; } },
           { label: '名称', render: function (r) { return UI.esc(r.name); } },
           { label: '借出数量', num: true, render: function (r) { return UI.esc(num(r.qty)); } },
+          // 第三十四轮：借出时可选「借用兵种」（含「其他」），这里显示出来
+          { label: '借用兵种', render: function (r) { return UI.esc(r.borrowTroop || '-'); } },
           { label: '借用人', render: function (r) { return UI.esc(r.borrower || '-'); } },
           { label: '借出时间', render: function (r) { return UI.esc(UI.fmtTime(r.lentAt)); } },
           { label: '预计归还', render: function (r) {
@@ -810,6 +812,130 @@
       return {
         title: '借用台账',
         crumb: [{ label: '物资总览', goto: 'home' }, { label: '借用台账' }],
+        html: html
+      };
+    });
+  }
+
+  /* ================= 兵种物资（第三十四轮新增） ================= */
+
+  /**
+   * 按**物品登记的「兵种」归属**，看各兵种名下有哪些物资。
+   *
+   * ⚠️ 和「借用台账」是两件事，别混：
+   *   · 借用台账  = 谁**借着**什么（借出 / 未归还，看的是 `borrowTroop`）
+   *   · 兵种物资  = 每个兵种**名下配了**哪些东西（资产归属，看的是物品上的 `troop`）
+   *
+   * 老物品没有 `troop` 字段的归到「未指定兵种」，不去猜。
+   */
+  function troopStock() {
+    var R = global.FEVER.Rules;
+    var DB = global.FEVER.DB;
+
+    return Promise.all([DB.getAll('items'), DB.getAll('categories')]).then(function (res) {
+      var items = res[0] || [];
+      var cats = res[1] || [];
+      var catName = {};
+      cats.forEach(function (c) { catName[c.id] = c.name; });
+
+      var groups = {};
+      items.forEach(function (it) {
+        var key = R.troopOf(it) || '未指定兵种';
+        (groups[key] = groups[key] || []).push(it);
+      });
+
+      var order = (R.TROOP_OPTIONS || R.TROOPS || []);
+      var keys = Object.keys(groups).sort(function (a, b) {
+        if (a === '未指定兵种') return 1;
+        if (b === '未指定兵种') return -1;
+        var ia = order.indexOf(a); var ib = order.indexOf(b);
+        if (ia === -1) ia = 9999;
+        if (ib === -1) ib = 9999;
+        return ia - ib || a.localeCompare(b);
+      });
+
+      function sum(list, field) {
+        return list.reduce(function (s, i) { return s + num(i[field]); }, 0);
+      }
+      function stat(list) {
+        return {
+          kinds: list.length,
+          total: sum(list, 'totalQty'),
+          inStock: sum(list, 'inStockQty'),
+          lent: sum(list, 'lentQty'),
+          repair: sum(list, 'repairQty')
+        };
+      }
+
+      var all = stat(items);
+      var html =
+        '<div class="page-head">' +
+          '<div><h1 class="page-title">兵种物资</h1>' +
+          '<p class="page-sub">按物品上登记的「兵种」归属统计：每个兵种名下有哪些物资、各有多少件' +
+            '（要看谁借着什么，请去借用台账）</p></div>' +
+          '<div class="page-actions"><button class="btn" data-goto="ledger" type="button">借用台账</button></div>' +
+        '</div>';
+
+      if (!items.length) {
+        return {
+          title: '兵种物资',
+          crumb: [{ label: '物资总览', goto: 'home' }, { label: '兵种物资' }],
+          html: html + '<div class="panel"><div class="panel-body">' +
+            '<div class="empty">还没有任何物资</div></div></div>'
+        };
+      }
+
+      // —— 顶部汇总 ——
+      html += '<div class="panel"><div class="panel-head">' +
+        '<h3 class="panel-title">按兵种汇总</h3>' +
+        '<span class="page-sub">共 ' + keys.length + ' 个兵种 / ' + all.kinds + ' 种物资 / ' + all.total + ' 件</span>' +
+        '</div><div class="panel-body tight">' +
+        UI.table([
+          { label: '兵种', render: function (g) { return '<b>' + UI.esc(g.troop) + '</b>'; } },
+          { label: '物资种类', num: true, render: function (g) { return UI.esc(g.kinds); } },
+          { label: '总件数', num: true, render: function (g) { return UI.esc(g.total); } },
+          { label: '在库', num: true, render: function (g) { return UI.esc(g.inStock); } },
+          { label: '借出', num: true, render: function (g) {
+              return g.lent > 0 ? '<span class="badge-pill pill-warn">' + UI.esc(g.lent) + '</span>' : '0'; } },
+          { label: '待修', num: true, render: function (g) { return UI.esc(g.repair); } }
+        ], keys.map(function (k) {
+          return Object.assign({ troop: k }, stat(groups[k]));
+        }), { emptyText: '还没有数据' }) +
+        '</div></div>';
+
+      // —— 每个兵种一块物资明细 ——
+      keys.forEach(function (k) {
+        var list = groups[k].slice().sort(function (a, b) {
+          return String(a.code).localeCompare(String(b.code));
+        });
+        var st = stat(list);
+        html += '<div class="panel"><div class="panel-head">' +
+          '<h3 class="panel-title">' + UI.esc(k) + '　·　' + st.kinds + ' 种 / ' + st.total + ' 件</h3>' +
+          '<span class="page-sub">在库 ' + st.inStock + '　借出 ' + st.lent + '　待修 ' + st.repair + '</span>' +
+          '</div><div class="panel-body tight">' +
+          UI.table([
+            { label: '编码', render: function (i) {
+                return '<span class="code-cell" data-goto-item="' + UI.esc(i.code) + '">' + UI.esc(i.code) + '</span>'; } },
+            { label: '名称', render: function (i) { return UI.esc(i.name || '-'); } },
+            { label: '规格', render: function (i) { return UI.esc(i.spec || '-'); } },
+            { label: '大类', render: function (i) { return UI.esc(catName[i.categoryId] || i.categoryId || '-'); } },
+            { label: '总件数', num: true, render: function (i) { return UI.esc(num(i.totalQty)); } },
+            { label: '在库', num: true, render: function (i) { return UI.esc(num(i.inStockQty)); } },
+            { label: '借出', num: true, render: function (i) {
+                var v = num(i.lentQty);
+                return v > 0 ? '<span class="badge-pill pill-warn">' + UI.esc(v) + '</span>' : '0'; } },
+            { label: '待修', num: true, render: function (i) { return UI.esc(num(i.repairQty)); } },
+            { label: '存放位置', render: function (i) { return UI.esc(i.location || '-'); } },
+            { label: '总价', num: true, render: function (i) {
+                return i.totalPrice === null || i.totalPrice === undefined || i.totalPrice === ''
+                  ? '-' : UI.esc(i.totalPrice); } }
+          ], list, { emptyText: '这个兵种名下还没有物资' }) +
+          '</div></div>';
+      });
+
+      return {
+        title: '兵种物资',
+        crumb: [{ label: '物资总览', goto: 'home' }, { label: '兵种物资' }],
         html: html
       };
     });
@@ -1679,6 +1805,8 @@
   global.FEVER.Views.invoices = invoices;
   global.FEVER.Views.transactions = transactions;
   global.FEVER.Views.lendLedger = lendLedger;
+  // 第三十四轮：兵种物资（按借用兵种看手上还借着什么）
+  global.FEVER.Views.troopStock = troopStock;
   global.FEVER.Views.labels = labels;
   global.FEVER.Views.settings = settings;
   global.FEVER.Views.cart = cart;

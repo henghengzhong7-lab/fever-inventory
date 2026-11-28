@@ -24,7 +24,8 @@ module.exports.register = function (H, DB, Rules, Ops) {
     assertEqual(mech.itemKinds, 1);
     assertEqual(vis.totalQty, 2);
     assertEqual(vis.itemKinds, 2, '单独建身份 2 件是两个身份');
-    assertEqual(mech.lowStock, 1, '在库 10 低于安全库存 20，应算低库存');
+    // 第三十四轮删掉安全库存：这条断言改为"不再统计低库存"（老数据里仍可能带 safetyStock）
+    assertEqual(mech.lowStock, undefined, '不再统计低库存（安全库存功能已移除）');
     const empty = sums.find((s) => s.category.id === 'promo');
     assertEqual(empty.totalQty, 0, '没有物品的新大类应正常返回 0，而不是缺项或报错');
   });

@@ -29,6 +29,8 @@
     // 打印标签与登记是一对（登记完顺手打标签），所以挨着放（第十六轮新增入口）
     { key: 'labels', label: '打印标签' },
     { key: 'ledger', label: '借用台账', badge: 'overdue' },
+    // 第三十四轮：按兵种看"谁手上还借着什么"（借用兵种在借出时登记）
+    { key: 'troops', label: '兵种物资' },
     { key: 'cart', label: '待提交', badge: 'draft' },
     { key: 'purchases', label: '采购申请', badge: 'pendingPurchase' },
     { key: 'budgets', label: '兵种预算' },
@@ -158,6 +160,8 @@
     scan: function (p) { return Views.scan(p); },
     desk: function () { return Views.desk(); },
     ledger: function () { return Views.lendLedger(); },
+    // 第三十四轮：兵种物资（按借用兵种看手上还借着什么）
+    troops: function () { return Views.troopStock(); },
     // 采购申请页要收路由参数（从兵种预算点进来带的兵种 + 时间范围），所以必须透传 p
     purchases: function (p) { return Views.purchases(p); },
     budgets: function () { return Views.budgets(); },
@@ -1129,8 +1133,6 @@
                 })),
                 value: Rules.troopOf(item),
                 hint: '影响兵种预算的归属；改这里不会动采购申请上的兵种' }) +
-              UI.field({ label: '安全库存', name: 'safetyStock', type: 'number', min: 0,
-                value: item.safetyStock === null || item.safetyStock === undefined ? '' : item.safetyStock }) +
               UI.field({ label: '备注', name: 'remark', type: 'textarea', full: true, value: item.remark || '' }) +
             '</div>' +
             (special ? '<hr style="margin:16px 0;border:none;border-top:1px solid var(--line)">' +
@@ -1187,8 +1189,7 @@
           draft.totalPrice = price.value;
           draft.purchaseDate = Rules.parseOptionalDate(UI.val(mask, 'purchaseDate')).value;
           draft.troop = Rules.normalizeTroop(UI.val(mask, 'troop'));
-          var safety = UI.val(mask, 'safetyStock');
-          draft.safetyStock = safety === '' ? null : num(safety);
+          // 第三十四轮删掉安全库存：这里不再读该字段（否则会把老数据里的值清成 null）
           draft.remark = UI.val(mask, 'remark');
           draft.extra = draft.extra || {};
           UI.qsa('[name^="x-"]', mask).forEach(function (node) {
@@ -1211,6 +1212,9 @@
     bindGlobalEvents();
     UI.qs('#brand-home').addEventListener('click', function () { goto('home'); });
     Rules.initCategories().then(function () {
+      // 第三十四轮：历史「已领用」并入「借出」（幂等，只跑一次；失败不挡启动）
+      return Ops.migrateUsedUpToLent().catch(function (err) { console.error(err); return null; });
+    }).then(function () {
       requestedRoute = hashToRoute(global.location.hash);
       render(requestedRoute);
     }).catch(function (err) {

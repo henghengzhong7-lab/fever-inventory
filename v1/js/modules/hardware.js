@@ -15,21 +15,14 @@
 
   function isTool(item) { return extra(item).isTool === '是'; }
 
-  function isLowStock(item) {
-    var safety = item.safetyStock;
-    if (safety === null || safety === undefined || safety === '') return false;
-    return num(item.inStockQty) < num(safety);
-  }
-
-  /** 卡片指标：在借工具数、低库存耗材数 */
+  /** 卡片指标：在借工具数、工具待校准（第三十四轮删掉安全库存后，不再有"耗材需补货"） */
   function cardMetrics(summary) {
     var items = summary.items || [];
     var lentTools = items.filter(function (i) { return isTool(i) && num(i.lentQty) > 0; }).length;
-    var low = items.filter(isLowStock).length;
     var calDue = summary.reminders.filter(function (r) { return r.kind === 'tool_calibration'; }).length;
     return [
       { label: '在借工具', value: lentTools, alert: lentTools > 0 },
-      { label: '耗材需补货', value: low, alert: low > 0 },
+      { label: '库存种类', value: items.length, alert: false },
       { label: '工具待校准', value: calDue, alert: calDue > 0 }
     ];
   }
@@ -59,7 +52,6 @@
     if (s['f-kind'] === 'tool' && !isTool(item)) return false;
     if (s['f-kind'] === 'consumable' && isTool(item)) return false;
     if (s['f-assemblePos'] && String(e.assemblePos || '').indexOf(s['f-assemblePos']) === -1) return false;
-    if (s['f-stock'] === 'low' && !isLowStock(item)) return false;
     if (s['f-stock'] === 'lent' && num(item.lentQty) <= 0) return false;
     return true;
   }
@@ -71,11 +63,10 @@
             ? '<span class="badge-pill pill-info">工具</span>'
             : '<span class="badge-pill pill-shared">耗材 / 结构件</span>';
         } },
-      { label: '余量 / 安全库存', render: function (i) {
-          var safety = (i.safetyStock === null || i.safetyStock === undefined || i.safetyStock === '') ? '-' : num(i.safetyStock);
-          var low = isLowStock(i);
-          return '<span' + (low ? ' style="color:var(--danger);font-weight:700"' : '') + '>' +
-            num(i.inStockQty) + ' / ' + safety + '</span>' + (low ? ' <span class="badge-pill pill-warn">需补货</span>' : '');
+      { label: '在库余量', render: function (i) {
+          var inStock = num(i.inStockQty);
+          return '<span' + (inStock <= 0 ? ' style="color:var(--danger);font-weight:700"' : '') + '>' +
+            inStock + '</span>';
         } },
       { label: '装配位置', render: function (i) { return UI().esc(extra(i).assemblePos || '-'); } },
       { label: '最近校准', render: function (i) {
@@ -100,10 +91,6 @@
       }).join('') + '</tbody></table>';
 
     html += '<div class="alert-bar" style="margin-top:12px">';
-    if (isLowStock(item)) {
-      html += '<div class="alert-item warn"><span class="who">需补货</span><span>在库 ' + num(item.inStockQty) +
-        '，已低于安全库存 ' + num(item.safetyStock) + '，建议尽快补。</span></div>';
-    }
     if (isTool(item)) {
       var cal = global.FEVER.Rules.remindersFor(item, category, new Date())
         .filter(function (r) { return r.kind === 'tool_calibration'; });
@@ -125,9 +112,7 @@
   function summaryLine(summary) {
     var items = summary.items || [];
     var tools = items.filter(isTool).length;
-    var low = items.filter(isLowStock).length;
-    return '共 ' + summary.itemKinds + ' 种（' + tools + ' 种工具），在库 ' + summary.inStockQty + ' 件' +
-      (low ? '，' + low + ' 种需要补货' : '');
+    return '共 ' + summary.itemKinds + ' 种（' + tools + ' 种工具），在库 ' + summary.inStockQty + ' 件';
   }
 
   /** 工具检定台账：校准日期、距今天数、是否到期、当前是否在外 */
@@ -148,20 +133,16 @@
     });
   }
 
-  /** 耗材余量表：在库余量与安全库存对照 */
+  /** 耗材余量表：只看在库余量（第三十四轮删掉安全库存对照） */
   function consumableLevels(items) {
     return (items || []).filter(function (i) { return !isTool(i); }).map(function (i) {
-      var raw = i.safetyStock;
-      var safety = (raw === null || raw === undefined || raw === '') ? null : num(raw);
       var inStock = num(i.inStockQty);
       return {
         code: i.code, name: i.name, spec: i.spec,
-        inStock: inStock, safety: safety,
-        low: safety !== null && inStock < safety,
+        inStock: inStock,
         out: inStock <= 0
       };
     }).sort(function (a, b) {
-      if (a.low !== b.low) return a.low ? -1 : 1;
       return a.inStock - b.inStock;
     });
   }
@@ -174,7 +155,6 @@
     var tools = toolLedger(items, cat, today);
     var dueCount = tools.filter(function (r) { return r.due; }).length;
     var consumables = consumableLevels(items);
-    var low = consumables.filter(function (r) { return r.low; });
 
     var html = '<div class="panel"><div class="panel-head">' +
       '<h3 class="panel-title">工具校准检定</h3>' +
@@ -202,9 +182,7 @@
     html += '<div class="panel"><div class="panel-head">' +
       '<h3 class="panel-title">耗材余量</h3>' +
       '<span class="page-sub" id="mod-hw-level-note">' +
-        (consumables.length
-          ? (low.length ? low.length + ' 种低于安全库存，需要补货' : '余量都在安全库存以上')
-          : '本类还没有耗材 / 结构件') +
+        (consumables.length ? '共 ' + consumables.length + ' 种' : '本类还没有耗材 / 结构件') +
       '</span></div>' +
       '<div class="panel-body tight" id="mod-hw-level">' +
       (consumables.length ? ui.table([
@@ -212,31 +190,13 @@
             return '<span class="code-cell" data-goto-item="' + ui.esc(r.code) + '">' + ui.esc(r.code) + '</span>'; } },
         { label: '名称 / 规格', render: function (r) {
             return ui.esc(r.name) + (r.spec ? '<div class="hint">' + ui.esc(r.spec) + '</div>' : ''); } },
-        { label: '余量', num: true, render: function (r) { return ui.esc(r.inStock); } },
-        { label: '安全库存', num: true, render: function (r) {
-            return ui.esc(r.safety === null ? '未设置' : r.safety); } },
+        { label: '在库余量', num: true, render: function (r) { return ui.esc(r.inStock); } },
         { label: '余量状态', render: function (r) {
             if (r.out) return '<span class="badge-pill pill-danger">已用完</span>';
-            if (r.low) return '<span class="badge-pill pill-warn">需补货</span>';
-            return '<span class="badge-pill pill-in_stock">充足</span>'; } }
-      ], consumables, { rowClass: function (r) { return r.low ? 'row-low-stock' : ''; } })
+            return '<span class="badge-pill pill-in_stock">有货</span>'; } }
+      ], consumables, { rowClass: function (r) { return r.out ? 'row-low-stock' : ''; } })
         : '<div class="empty">本类还没有耗材或结构件</div>') +
       '</div></div>';
-
-    var lentTools = tools.filter(function (r) { return r.lentQty > 0; });
-    html += '<div class="panel"><div class="panel-head">' +
-      '<h3 class="panel-title">低库存报警</h3>' +
-      '<span class="page-sub" id="mod-hw-alert-note">' +
-        (low.length ? '这 ' + low.length + ' 种低于安全库存，建议尽快补' : '暂时没有需要补货的') +
-        (lentTools.length ? '　·　另有 ' + lentTools.length + ' 把工具在外面' : '') +
-      '</span></div>' +
-      '<div class="panel-body" id="mod-hw-alert"><div class="alert-bar">' +
-      (low.length ? low.map(function (r) {
-        return '<div class="alert-item warn"><span class="who">' + ui.esc(r.name) + '</span>' +
-          '<span><span class="code-cell" data-goto-item="' + ui.esc(r.code) + '">' + ui.esc(r.code) + '</span>' +
-          ' 余量 ' + ui.esc(r.inStock) + '，安全库存 ' + ui.esc(r.safety) + '，需要补货</span></div>';
-      }).join('') : '<div class="alert-item info"><span>所有耗材余量都在安全库存以上。</span></div>') +
-      '</div></div></div>';
 
     return html;
   }
@@ -244,7 +204,6 @@
   var mod = {
     id: 'hardware',
     isTool: isTool,
-    isLowStock: isLowStock,
     toolLedger: toolLedger,
     consumableLevels: consumableLevels,
     cardMetrics: cardMetrics,

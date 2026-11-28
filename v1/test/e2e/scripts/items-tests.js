@@ -137,7 +137,7 @@
       pickIn(mask, 'troop', '轮腿步兵');
       fillIn(mask, 'name', 'M4螺丝');
       fillIn(mask, 'quantity', '5');
-      fillIn(mask, 'safetyStock', '20');
+      // 第三十四轮删掉了「安全库存」字段，这里不再填它
       // 总价 / 购买时间（第十四周）：选填，这里填上看能不能存下来
       fillIn(mask, 'totalPrice', '38.60');
       fillIn(mask, 'purchaseDate', '2026-09-01');
@@ -725,6 +725,81 @@ await E2E.record('同名物品自动带出大类，且不丢已填内容（第�
       E2E.clickSelector('.modal-close', mask);
       await waitModalGone();
     });
+
+    // 第三十四轮：物品详情页要能直接「借出」，也能「归还」（使用者明确要求）
+    await E2E.record('物品详情页能直接借出与归还', async function () {
+      var all = await DB.getAll('items');
+      var target = all.filter(function (i) { return Number(i.inStockQty) > 0 && Number(i.lentQty) === 0; })[0];
+      E2E.ok(target, '应至少有一件在库、且没借出的物品可试');
+      var code = target.code;
+      var stock = Number(target.inStockQty);
+
+      await E2E.goto('item', { code: code });
+      await E2E.waitUntil('详情页就绪', function () {
+        return document.querySelector('#view-root').getAttribute('data-page') === 'item';
+      });
+      var lendBtn = await E2E.waitUntil('详情页有「借出」', function () {
+        return document.querySelector('[data-item-act="lend"]');
+      }, 8000);
+      E2E.ok(lendBtn, '详情页应能直接借出');
+      E2E.ok(!document.querySelector('[data-item-act="return"]'), '还没借出时不该出现「归还」');
+      E2E.ok(!document.querySelector('[data-item-act="consume"]'), '按需求不该再有「领用」');
+
+      E2E.click(lendBtn);
+      var mask = await modal();
+      await E2E.waitUntil('借出弹窗就绪', function () { return mask.querySelector('[name="borrower"]'); });
+      E2E.ok(mask.querySelector('[name="borrowTroop"]'), '借出弹窗要能选借用兵种');
+      fillIn(mask, 'qty', '2');
+      fillIn(mask, 'borrower', '李四');
+      fillIn(mask, 'operator', '张三');
+      E2E.clickSelector('[data-ok]', mask);
+      await waitModalGone();
+
+      // 提交后回调会重新进入详情页，并出现「归还」
+      var backBtn = await E2E.waitUntil('详情页出现「归还」', function () {
+        return document.querySelector('[data-item-act="return"]');
+      }, 10000);
+      E2E.ok(backBtn, '借出之后详情页应出现「归还」入口');
+
+      E2E.click(backBtn);
+      var mask2 = await modal();
+      await E2E.waitUntil('归还弹窗就绪', function () { return mask2.querySelector('[name="operator"]'); });
+      fillIn(mask2, 'operator', '张三');
+      E2E.clickSelector('[data-ok]', mask2);
+      await waitModalGone();
+
+      var after = await DB.get('items', code);
+      E2E.ok(Number(after.lentQty) === 0, '归还后不该再有借出，实际 ' + after.lentQty);
+      E2E.ok(Number(after.inStockQty) === stock, '归还后应回到原来的在库数，实际 ' + after.inStockQty);
+    });
+
+    // 第三十四轮新增：兵种物资页 —— 按**物品所属兵种**列出物资明细（不是借用台账）
+    await E2E.record('兵种物资页：按物品所属兵种列出物资明细', async function () {
+      var all = await DB.getAll('items');
+      var target = all[0];
+      E2E.ok(target, '应至少有一件物品');
+      await DB.runTx('items', 'readwrite', async (T) => {
+        var cur = await T.get('items', target.code);
+        await T.put('items', Object.assign({}, cur, { troop: '英雄' }));
+      });
+
+      await E2E.goto('troops');
+      await E2E.waitUntil('兵种物资页打开', function () {
+        return document.querySelector('#view-root').getAttribute('data-page') === 'troops';
+      }, 8000);
+
+      var body = text('#view-root');
+      E2E.ok(body.indexOf('兵种物资') !== -1, '页面应叫「兵种物资」');
+      E2E.ok(body.indexOf('按兵种汇总') !== -1, '应有「按兵种汇总」区块');
+      E2E.ok(body.indexOf('英雄') !== -1, '应出现「英雄」分组');
+      E2E.ok(body.indexOf(target.code) !== -1, '「英雄」明细里应能看到这件物品');
+      E2E.ok(body.indexOf('存放位置') !== -1, '明细应含存放位置字段');
+      E2E.ok(body.indexOf('总件数') !== -1, '应有总件数统计');
+      // 关键：这里看的是"兵种名下有哪些物资"，不是"谁借着什么"——不能混入借用台账的列
+      E2E.ok(body.indexOf('借用人') === -1, '不该出现「借用人」（那是借用台账的事）');
+      E2E.ok(body.indexOf('预计归还') === -1, '不该出现「预计归还」（那是借用台账的事）');
+    });
+
     E2E.finish();
   }
 

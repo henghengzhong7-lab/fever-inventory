@@ -457,8 +457,6 @@
                   '（在库 ' + UI.esc(num(item.inStockQty)) + ' / 借出 ' + UI.esc(num(item.lentQty)) +
                   ' / 待修 ' + UI.esc(num(item.repairQty)) + ' / 已领用 ' + UI.esc(num(item.usedUpQty)) + '）</td></tr>' +
                 '<tr><th style="background:#fafbfe">存放位置</th><td>' + UI.esc(item.location || '-') + '</td></tr>' +
-                '<tr><th style="background:#fafbfe">安全库存</th><td>' +
-                  UI.esc(item.safetyStock === null || item.safetyStock === undefined || item.safetyStock === '' ? '未设置' : item.safetyStock) + '</td></tr>' +
                 // 总价 / 购买时间都是选填（第十四周）：直接入库时可以留空，
                 // 这里显式写「未填」而不是 '-'，好区分"没记录"和"真的是 0"
                 '<tr><th style="background:#fafbfe">总价</th><td>' +
@@ -517,12 +515,55 @@
             { label: '用途 / 说明', render: function (t) { return UI.esc(t.purpose || '-'); } },
             { label: '操作后在库', num: true, render: function (t) {
                 return UI.esc(t.snapshotInStock === undefined || t.snapshotInStock === null ? '-' : t.snapshotInStock); } }
-          ], ctx.transactions) : '<div class="empty">还没有出入库记录</div>') +
+          ], ctx.transactions)           : '<div class="empty">还没有出入库记录</div>') +
           '</div>' +
+        '</div>' +
+        // 第三十四轮：在物品信息里直接就能办动作（借出 / 归还 / 送修 / 修好回库），
+        // 不用再切到「扫码 / 登记」页 —— 使用者明确要求"归还要在物品信息里可以选择"。
+        '<div class="panel">' +
+          '<div class="panel-head"><h3 class="panel-title">操作</h3>' +
+            '<span class="page-sub">在这张详情页直接办理</span></div>' +
+          '<div class="panel-body" id="item-actions"></div>' +
         '</div>';
 
       function onMount(root) {
         global.FEVER.QR.render(root.querySelector('#qr-holder'));
+
+        // 动作按钮：和「扫码 / 登记」页同一套 action key，复用同一个登记弹窗
+        var acts = [];
+        if (num(item.inStockQty) > 0) {
+          acts.push({ key: 'lend', label: '借出', desc: '借出去，以后要还' });
+          acts.push({ key: 'consume-repair', label: '送修', desc: '坏了，标记为损坏待修' });
+        }
+        if (num(item.lentQty) > 0) acts.push({ key: 'return', label: '归还', desc: '还回来了' });
+        if (num(item.repairQty) > 0) acts.push({ key: 'repair-done', label: '修好回库', desc: '修好了放回库存' });
+
+        var box = root.querySelector('#item-actions');
+        if (!box) return;
+        box.innerHTML = acts.length
+          ? '<div class="page-actions">' + acts.map(function (a) {
+              return '<button class="btn" data-item-act="' + UI.esc(a.key) + '" type="button" title="' +
+                UI.esc(a.desc) + '">' + UI.esc(a.label) + '</button>';
+            }).join('') + '</div>' +
+            (num(item.lentQty) > 0
+              ? '<div class="hint" style="margin-top:8px">当前借出 ' + num(item.lentQty) + ' 件，还回来点「归还」。</div>'
+              : '')
+          : '<div class="alert-item warn">这件物品当前没有可执行的动作。</div>';
+
+        box.addEventListener('click', function (e) {
+          var btn = e.target.closest ? e.target.closest('[data-item-act]') : null;
+          if (!btn) return;
+          var map = {
+            lend: 'lend', consume: 'consume', return: 'giveBack',
+            'consume-repair': 'sendRepair', 'repair-done': 'repairDone'
+          };
+          var act = btn.getAttribute('data-item-act');
+          global.FEVER.Forms.openActionDialog({
+            action: map[act] || act,
+            item: item,
+            onDone: function () { global.FEVER.App.goto('item', { code: item.code }); }
+          });
+        });
       }
 
       return {
@@ -767,7 +808,7 @@
       // （先认出这是哪件东西，再对它动手），所以动作全在这张卡上，不再切页。
       var actions = [];
       if (num(item.inStockQty) > 0) actions.push({ act: 'lend', label: '借用' });
-      if (num(item.inStockQty) > 0) actions.push({ act: 'consume', label: '领用' });
+      // 第三十四轮按需求去掉「领用」：领走就用掉、不还，队里不再需要这个动作
       if (num(item.lentQty) > 0) actions.push({ act: 'giveBack', label: '归还' });
       if (num(item.inStockQty) > 0) actions.push({ act: 'sendRepair', label: '送修' });
       if (num(item.repairQty) > 0) actions.push({ act: 'repairDone', label: '修好回库' });
@@ -803,9 +844,6 @@
             '<tr><th>兵种</th><td>' +
               (Rules.troopOf(item) ? '<span class="badge-pill pill-info">' + UI.esc(Rules.troopOf(item)) + '</span>'
                 : '<span class="hint">未指定</span>') + '</td></tr>' +
-            '<tr><th>安全库存</th><td>' +
-              UI.esc(item.safetyStock === null || item.safetyStock === undefined || item.safetyStock === ''
-                ? '未设置' : item.safetyStock) + '</td></tr>' +
             (last ? '<tr><th>最近一次</th><td>' + UI.esc(Rules.TXN_TYPES[last.type] || last.type) +
               '　' + UI.esc(num(last.qty)) + ' 件　' + UI.esc(last.operator || '-') +
               '　<span class="hint">' + UI.esc(UI.fmtTime(last.createdAt)) + '</span></td></tr>' : '') +
